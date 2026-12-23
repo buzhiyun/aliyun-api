@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"fmt"
+
 	aliyun_ecs "github.com/aliyun/alibaba-cloud-sdk-go/services/ecs"
 	"github.com/buzhiyun/aliyun-api/ecs"
 	"github.com/buzhiyun/aliyun-api/slb"
@@ -85,8 +86,18 @@ func RefreshHost(ctx *gin.Context) {
 }
 
 type setEcsWeight struct {
-	Hostname string `json:"hostname"  validate:"required" err_info:"主机名称hostname不能为空"`                    // 主机名,支持通配符
-	Weight   *int   `json:"weight"  validate:"required,gte=0,lte=100" err_info:"权重weight 必须是0-100之间的非空值"` // 权重  *int 防止0在json的时候被丢掉
+	Hostname  string    `json:"hostname"  validate:"required_without=Hostnames" err_info:"主机名称hostname不能为空"`            // 主机名,支持通配符
+	Weight    *int      `json:"weight"  validate:"required,gte=0,lte=100" err_info:"权重weight 必须是0-100之间的非空值"`           // 权重  *int 防止0在json的时候被丢掉
+	Hostnames *[]string `json:"hostnames,omitempty"  validate:"required_without=Hostname" err_info:"主机名称hostnames不能为空"` // 主机名,支持通配符 , 如果传了这个参数就忽略hostname参数
+}
+
+func in(target string, str_array []string) bool {
+	for _, element := range str_array {
+		if target == element {
+			return true
+		}
+	}
+	return false
 }
 
 // 会设置服务器 所有负载均衡里的权重
@@ -111,18 +122,38 @@ func SetEcsSlbWeight(ctx *gin.Context) {
 
 	log.Infof("[ecs] %s 尝试设置服务器在负载均衡中的权重", ctx.GetHeader("realip"))
 
-	servers := ecs.SearchByName(data.Hostname)
-	var result []slb.EcsSetResult
-	var msg string
-	for _, server := range servers {
-		setResult, err := slb.SetEcsWeight(server.InstanceId, *data.Weight)
+	// 如果传入了多个主机名的list
+	if Hostnames := data.Hostnames; Hostnames != nil && len(*Hostnames) > 0 {
+		var msg string
+		serverIds := []string{}
+		for _, hostname := range *Hostnames {
+			servers := ecs.SearchByName(hostname)
+			// serverId 要去重
+			for _, server := range servers {
+				if !in(server.InstanceId, serverIds) {
+					serverIds = append(serverIds, server.InstanceId)
+				}
+			}
+		}
+		setResult, err := slb.SetEcsWeightByServerIds(serverIds, *data.Weight)
 		if err != nil {
 			msg = err.Error()
-			continue
 		}
-		result = append(result, setResult...)
+		ctx.JSON(200, utils.ApiResource(200, setResult, msg))
+		return
+	} else { // 只传了一个hostname
+		servers := ecs.SearchByName(data.Hostname)
+		var result []slb.EcsSetResult
+		var msg string
+		for _, server := range servers {
+			setResult, err := slb.SetEcsWeight(server.InstanceId, *data.Weight)
+			if err != nil {
+				msg = err.Error()
+				continue
+			}
+			result = append(result, setResult...)
+		}
+
+		ctx.JSON(200, utils.ApiResource(200, result, msg))
 	}
-
-	ctx.JSON(200, utils.ApiResource(200, result, msg))
-
 }
