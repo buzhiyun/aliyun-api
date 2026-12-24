@@ -93,13 +93,17 @@ definitions:
       hostname:
         description: 主机名,支持通配符
         type: string
+      hostnames:
+        description: 主机名,支持通配符 , 如果传了这个参数就忽略hostname参数
+        items:
+          type: string
+        type: array
       weight:
         description: 权重  *int 防止0在json的时候被丢掉
         maximum: 100
         minimum: 0
         type: integer
     required:
-    - hostname
     - weight
     type: object
   utils.ApiJson:
@@ -387,7 +391,7 @@ paths:
       - application/json
       description: 会设置服务器 所有负载均衡里的权重
       parameters:
-      - description: 'hostname 必填 ；weight 为 0-100之间的数字 必填 '
+      - description: 'hostname 和 hostnames 至少填一项 ；weight 为 0-100之间的数字 必填 '
         in: body
         name: json
         required: true

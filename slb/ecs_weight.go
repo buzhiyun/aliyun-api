@@ -43,13 +43,14 @@ func getVgroupWhite() map[string]bool {
 }
 
 type EcsSetResult struct {
-	ServerId  string
-	SlbId     string
-	SlbName   string
-	GroupType int // vgroup
-	GroupName string
-	From      int
-	To        int
+	ServerId   string
+	ServerName string
+	SlbId      string
+	SlbName    string
+	GroupType  int // vgroup
+	GroupName  string
+	From       int
+	To         int
 }
 
 type setWeightMsg struct {
@@ -206,32 +207,37 @@ func updateEcsSlbWeightByServerIds(serverIds []string, slb slb.LoadBalancer, wei
 		return
 	}
 
-	// 后端服务器设置权重
-	newSet := make([]backendServer, len(bkServers))
-	// 设置 vServerGroup 里的服务器权重
-	for i, _bkServer := range bkServers {
-		newSet[i].ServerId = _bkServer.ServerId
-		//newSet[i].ServerIp = _bkServer.ServerIp
-		//newSet[i].Type = _bkServer.Type
-		//newSet[i].Description = _bkServer.Description
-		newSet[i].Weight = strconv.Itoa(_bkServer.Weight)
-		if in(_bkServer.ServerId, serverIds) {
-			newSet[i].Weight = strconv.Itoa(weight)
-			msg.Result = append(msg.Result, EcsSetResult{
-				ServerId:  _bkServer.ServerId,
-				SlbId:     slb.LoadBalancerId,
-				SlbName:   slb.LoadBalancerName,
-				GroupType: BackServer,
-				GroupName: "",
-				From:      _bkServer.Weight,
-				To:        weight,
-			})
-		}
-	}
+	if len(bkServers) > 0 {
 
-	if err = SetSlbBackendServer(slb.LoadBalancerId, newSet); err != nil {
-		msg.Err = err
-		// continue
+		// 后端服务器设置权重
+		newSet := make([]backendServer, len(bkServers))
+		// 设置 vServerGroup 里的服务器权重
+		for i, _bkServer := range bkServers {
+			newSet[i].ServerId = _bkServer.ServerId
+			//newSet[i].ServerIp = _bkServer.ServerIp
+			//newSet[i].Type = _bkServer.Type
+			//newSet[i].Description = _bkServer.Description
+			newSet[i].Weight = strconv.Itoa(_bkServer.Weight)
+			if in(_bkServer.ServerId, serverIds) {
+				newSet[i].Weight = strconv.Itoa(weight)
+				msg.Result = append(msg.Result, EcsSetResult{
+					ServerId:  _bkServer.ServerId,
+					SlbId:     slb.LoadBalancerId,
+					SlbName:   slb.LoadBalancerName,
+					GroupType: BackServer,
+					GroupName: "",
+					From:      _bkServer.Weight,
+					To:        weight,
+				})
+			}
+		}
+
+		log.Debugf("设置slb %s 后端服务器: %#v", slb.LoadBalancerName, newSet)
+		if err = SetSlbBackendServer(slb.LoadBalancerId, newSet); err != nil {
+			msg.Err = err
+			log.Errorf("[slb] 设置slb %s 后端服务器: %#v 异常: %s", slb.LoadBalancerName, newSet, err.Error())
+			// continue
+		}
 	}
 
 	// 检查 vgroup 组里的机器
@@ -246,47 +252,52 @@ func updateEcsSlbWeightByServerIds(serverIds []string, slb slb.LoadBalancer, wei
 			continue
 		} // 如果在白名单则直接跳过
 
+		var needUpdate = false
+
 		// 查询是否在slb的后端虚拟服务器组里
 		vBkServers, err := GetSlbVserverGroupBackendServer(vGroup.VServerGroupId)
 		if err != nil {
 			msg.Err = err
 			return
 		}
+		if len(vBkServers) > 0 {
 
-		newSet := make([]backendServer, len(vBkServers))
-		// 设置 vServerGroup 里的服务器权重
+			newSet := make([]backendServer, len(vBkServers))
+			// 设置 vServerGroup 里的服务器权重
 
-		// 构建新的权重参数
-		for i, _bkServer := range vBkServers {
-			newSet[i].ServerId = _bkServer.ServerId
-			newSet[i].ServerIp = _bkServer.ServerIp
-			newSet[i].Type = _bkServer.Type
-			newSet[i].Port = strconv.Itoa(_bkServer.Port)
-			newSet[i].Description = _bkServer.Description
-			newSet[i].Weight = strconv.Itoa(_bkServer.Weight)
-			if in(_bkServer.ServerId, serverIds) {
-				newSet[i].Weight = strconv.Itoa(weight)
-				msg.Result = append(msg.Result, EcsSetResult{
-					ServerId:  _bkServer.ServerId,
-					SlbId:     slb.LoadBalancerId,
-					SlbName:   slb.LoadBalancerName,
-					GroupType: VgroupBackServer,
-					GroupName: vGroup.VServerGroupName,
-					From:      _bkServer.Weight,
-					To:        weight,
-				})
+			// 构建新的权重参数
+			for i, _bkServer := range vBkServers {
+				newSet[i].ServerId = _bkServer.ServerId
+				newSet[i].ServerIp = _bkServer.ServerIp
+				newSet[i].Type = _bkServer.Type
+				newSet[i].Port = strconv.Itoa(_bkServer.Port)
+				newSet[i].Description = _bkServer.Description
+				newSet[i].Weight = strconv.Itoa(_bkServer.Weight)
+				if in(_bkServer.ServerId, serverIds) {
+					newSet[i].Weight = strconv.Itoa(weight)
+					msg.Result = append(msg.Result, EcsSetResult{
+						ServerId:  _bkServer.ServerId,
+						SlbId:     slb.LoadBalancerId,
+						SlbName:   slb.LoadBalancerName,
+						GroupType: VgroupBackServer,
+						GroupName: vGroup.VServerGroupName,
+						From:      _bkServer.Weight,
+						To:        weight,
+					})
+					needUpdate = true
+				}
+			}
+
+			if needUpdate {
+				log.Debugf("设置slb %s 后端虚拟服务器组: %#v", slb.LoadBalancerName, newSet)
+				if err = SetSlbVserverGroup(vGroup.VServerGroupId, newSet); err != nil {
+					msg.Err = err
+					log.Errorf("[slb] 设置slb %s 后端虚拟服务器组: %#v 异常: %s", slb.LoadBalancerName, newSet, err.Error())
+					continue
+				}
 			}
 		}
-
-		log.Debugf("设置slb %s 后端虚拟服务器组: %#v", slb.LoadBalancerName, newSet)
-		if err = SetSlbVserverGroup(vGroup.VServerGroupId, newSet); err != nil {
-			msg.Err = err
-			continue
-		}
-
-		break
 	}
-
 }
 
 // 批量设置机器的所有负载均衡的权重

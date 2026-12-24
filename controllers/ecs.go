@@ -91,15 +91,6 @@ type setEcsWeight struct {
 	Hostnames *[]string `json:"hostnames,omitempty"  validate:"required_without=Hostname" err_info:"主机名称hostnames不能为空"` // 主机名,支持通配符 , 如果传了这个参数就忽略hostname参数
 }
 
-func in(target string, str_array []string) bool {
-	for _, element := range str_array {
-		if target == element {
-			return true
-		}
-	}
-	return false
-}
-
 // 会设置服务器 所有负载均衡里的权重
 // SearchHost godoc
 // @Summary      设置所有包含该服务器的负载均衡里的权重
@@ -107,7 +98,7 @@ func in(target string, str_array []string) bool {
 // @Tags         ecs
 // @Accept       json
 // @Produce      json
-// @Param   json  body     setEcsWeight   true  "hostname 必填 ；weight 为 0-100之间的数字 必填 "
+// @Param   json  body     setEcsWeight   true  "hostname 和 hostnames 至少填一项 ；weight 为 0-100之间的数字 必填 "
 // @Success      200  {object}   utils.ApiJson
 // @Failure      400  {object}  utils.ApiJson
 // @Failure      500  {object}  utils.ApiJson
@@ -121,17 +112,19 @@ func SetEcsSlbWeight(ctx *gin.Context) {
 	}
 
 	log.Infof("[ecs] %s 尝试设置服务器在负载均衡中的权重", ctx.GetHeader("realip"))
-
+	serverMap := make(map[string]string)
 	// 如果传入了多个主机名的list
 	if Hostnames := data.Hostnames; Hostnames != nil && len(*Hostnames) > 0 {
 		var msg string
 		serverIds := []string{}
+
 		for _, hostname := range *Hostnames {
 			servers := ecs.SearchByName(hostname)
 			// serverId 要去重
 			for _, server := range servers {
-				if !in(server.InstanceId, serverIds) {
+				if _, ok := serverMap[server.InstanceId]; !ok {
 					serverIds = append(serverIds, server.InstanceId)
+					serverMap[server.InstanceId] = server.InstanceName
 				}
 			}
 		}
@@ -139,19 +132,29 @@ func SetEcsSlbWeight(ctx *gin.Context) {
 		if err != nil {
 			msg = err.Error()
 		}
-		ctx.JSON(200, utils.ApiResource(200, setResult, msg))
+		result := make([]slb.EcsSetResult, 0, len(setResult))
+		for _, r := range setResult {
+			r.ServerName = serverMap[r.ServerId]
+			result = append(result, r)
+		}
+
+		ctx.JSON(200, utils.ApiResource(200, result, msg))
 		return
 	} else { // 只传了一个hostname
 		servers := ecs.SearchByName(data.Hostname)
 		var result []slb.EcsSetResult
 		var msg string
 		for _, server := range servers {
+			serverMap[server.InstanceId] = server.InstanceName
 			setResult, err := slb.SetEcsWeight(server.InstanceId, *data.Weight)
 			if err != nil {
 				msg = err.Error()
 				continue
 			}
-			result = append(result, setResult...)
+			for _, r := range setResult {
+				r.ServerName = serverMap[r.ServerId]
+				result = append(result, r)
+			}
 		}
 
 		ctx.JSON(200, utils.ApiResource(200, result, msg))

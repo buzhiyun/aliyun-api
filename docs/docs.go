@@ -458,7 +458,7 @@ const docTemplate = `{
                 "summary": "设置所有包含该服务器的负载均衡里的权重",
                 "parameters": [
                     {
-                        "description": "hostname 必填 ；weight 为 0-100之间的数字 必填 ",
+                        "description": "hostname 和 hostnames 至少填一项 ；weight 为 0-100之间的数字 必填 ",
                         "name": "json",
                         "in": "body",
                         "required": true,
@@ -799,13 +799,19 @@ const docTemplate = `{
         "controllers.setEcsWeight": {
             "type": "object",
             "required": [
-                "hostname",
                 "weight"
             ],
             "properties": {
                 "hostname": {
                     "description": "主机名,支持通配符",
                     "type": "string"
+                },
+                "hostnames": {
+                    "description": "主机名,支持通配符 , 如果传了这个参数就忽略hostname参数",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "weight": {
                     "description": "权重  *int 防止0在json的时候被丢掉",
